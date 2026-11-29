@@ -37,8 +37,9 @@ under Contract DE-AC05-76RL01830
     <xsl:param name="envelope" as="xs:string" select="'Profile'"/>
     <xsl:param name="package" as="xs:string" select="'au.com.langdale.cimtool.generated'"/>
 
-    <!-- Key for tracing parent-child inheritance -->
-    <xsl:key name="classes_by_super" match="a:Root | a:ComplexType" use="a:SuperType/@name"/>
+    <!-- Key for tracing parent-child inheritance. A class with several supertypes is left
+         out: it is generated after the whole hierarchy (see a:Catalog). -->
+    <xsl:key name="classes_by_super" match="a:Root[count(a:SuperType) eq 1] | a:ComplexType[count(a:SuperType) eq 1]" use="a:SuperType/@name"/>
 
     <xsl:key name="inverse_references" match="a:InverseReference | a:InverseInstance" use="substring-after(@basePropertyClass, '#')"/>
 
@@ -65,7 +66,15 @@ under Contract DE-AC05-76RL01830
                 'http://epri.com/gmdm/2025#': 'gmdm',
                 'http://purl.org/dc/elements/1.1/': 'dc',
                 'http://www.w3.org/ns/dcat#': 'dcat',
-                'http://purl.org/dc/terms/': 'dcterms'
+                'http://purl.org/dc/terms/': 'dcterms',
+                'http://www.w3.org/ns/prov#': 'prov',
+                'https://cim4.eu/ns/Metadata-European#': 'eumd',
+                'http://iec.ch/TC57/61970-552/DifferenceModel/1#': 'dm',
+                'http://iec.ch/TC57/61970-552/ModelDescription/1#': 'md',
+                'http://www.w3.org/ns/adms#': 'adms',
+                'http://iec.ch/TC57/ns/CIM/prof-cim#': 'profcim',
+                'http://www.w3.org/ns/dx/prof/#': 'prof',
+                'http://www.w3.org/2002/07/owl#': 'owl'
             }), map {'duplicates': 'use-first'})"/>
 
     <!-- Namespaces of every class and property in this profile, the ontology first -->
@@ -91,8 +100,14 @@ under Contract DE-AC05-76RL01830
             <xsl:call-template name="generate_namespaces"/>
             <item/>
 
-            <!-- Process classes hierarchically, excluding Identity -->
-            <xsl:apply-templates select="(a:Root | a:ComplexType)[not(a:SuperType)]" mode="super"/>
+            <!-- Process classes hierarchically, a profile's own Identity first: every other
+                 root class then inherits from it -->
+            <xsl:apply-templates select="(a:Root | a:ComplexType)[not(a:SuperType)][@name = 'Identity']" mode="super"/>
+            <xsl:apply-templates select="(a:Root | a:ComplexType)[not(a:SuperType)][@name != 'Identity']" mode="super"/>
+
+            <!-- Then classes with several supertypes (Dataset(Model, Resource)) and their
+                 subclasses, once all their supertypes are defined -->
+            <xsl:apply-templates select="(a:Root | a:ComplexType)[count(a:SuperType) gt 1]" mode="lower"/>
 
             <!-- Process enumerations, excluding UnitSymbol and UnitMultiplier: they are
                  imported from cimprofiles.units, and redefining them would shadow the
@@ -114,6 +129,9 @@ under Contract DE-AC05-76RL01830
         <item>from dataclasses import dataclass, field</item>
         <item>from enum import Enum</item>
         <item>from typing import Optional</item>
+        <xsl:if test="(a:Root | a:ComplexType)[@name = 'Identity']">
+            <item>from uuid import UUID</item>
+        </xsl:if>
         <item>from cimprofiles.identity import Identity, stereotype</item>
         <item>from cimprofiles.units import CIMUnit, UnitSymbol, UnitMultiplier</item>
         <item>_log = logging.getLogger(__name__)</item>
@@ -143,76 +161,64 @@ under Contract DE-AC05-76RL01830
         <item/>
     </xsl:template>
 
-    <!-- Template for top-level classes with no inheritance.
-         If the class is named 'Identity', skip emitting it (but still process its children)
-         because cimgraph imports its own Identity base class from cimprofiles.identity
-         and a profile-defined Identity class would overwrite it. -->
+    <!-- Template for top-level classes with no inheritance: subclasses of the core Identity
+         of cimprofiles.identity. A profile's own Identity class (CIM18) is one too,
+         class Identity(Identity), which the rest of the module then inherits from: it adds
+         the profile's metadata, such as the namespace, to the core identifier field. -->
     <xsl:template match="a:Root | a:ComplexType | a:CompoundType" mode="super">
-        <xsl:choose>
-            <xsl:when test="@name = 'Identity'">
-                <xsl:message>Skipping profile class 'Identity' — reserved for cimgraph base class.</xsl:message>
-                <!-- Still emit children that inherit from Identity -->
-                <xsl:apply-templates select="key('classes_by_super', @name)" mode="lower"/>
-            </xsl:when>
-            <xsl:otherwise>
-                <xsl:call-template name="generate_stereotype"/>
+        <xsl:call-template name="generate_stereotype"/>
 
-                <xsl:variable name="class_name" select="local:sanitize_name(@name, @name)"/>
+        <xsl:variable name="class_name" select="local:sanitize_name(@name, @name)"/>
 
-                <item>@dataclass(repr=False, eq=False)</item>
-                <item>class <xsl:value-of select="$class_name"/>(Identity):</item>
+        <item>@dataclass(repr=False, eq=False)</item>
+        <item>class <xsl:value-of select="$class_name"/>(Identity):</item>
 
-                <xsl:call-template name="generate_class_docstring"/>
+        <xsl:call-template name="generate_class_docstring"/>
 
-                <!-- Process attributes -->
-                <xsl:apply-templates select="a:Simple" mode="simple_attribute"/>
-                <xsl:apply-templates select="a:Domain | a:Enumerated" mode="attribute"/>
-                <!-- Process inverse references first (they come from other classes).
-                     When a profile selects both ends of an association, the same field is
-                     also emitted below as this class's own reference (serialize=True).
-                     Python keeps the last definition, so the own reference must come last. -->
-                <xsl:apply-templates select="key('inverse_references', @name)" mode="inverse_association"/>
-                <xsl:apply-templates select="a:Instance | a:Reference | a:Compound" mode="association"/>
+        <!-- Process attributes -->
+        <xsl:apply-templates select="a:Simple" mode="simple_attribute"/>
+        <xsl:apply-templates select="a:Domain | a:Enumerated" mode="attribute"/>
+        <!-- Process inverse references first (they come from other classes).
+             When a profile selects both ends of an association, the same field is
+             also emitted below as this class's own reference (serialize=True).
+             Python keeps the last definition, so the own reference must come last. -->
+        <xsl:apply-templates select="key('inverse_references', @name)" mode="inverse_association"/>
+        <xsl:apply-templates select="a:Instance | a:Reference | a:Compound" mode="association"/>
 
-                <!-- Add class metadata -->
-                <xsl:call-template name="generate-class-metadata"/>
+        <!-- Add class metadata -->
+        <xsl:call-template name="generate-class-metadata"/>
 
-                <!-- Process child classes -->
-                <xsl:apply-templates select="key('classes_by_super', @name)" mode="lower"/>
-            </xsl:otherwise>
-        </xsl:choose>
+        <!-- Process child classes -->
+        <xsl:apply-templates select="key('classes_by_super', @name)" mode="lower"/>
     </xsl:template>
 
-    <!-- Template for lower level classes -->
+    <!-- Template for lower level classes: one base per supertype, in profile order
+         (class Dataset(Model, Resource)) -->
     <xsl:template match="a:Root | a:ComplexType" mode="lower">
-        <xsl:if test=". is key('classes_by_super', a:SuperType/@name)[1]">
-            <xsl:for-each select="key('classes_by_super', a:SuperType/@name)">
-                <xsl:call-template name="generate_stereotype"/>
+        <xsl:call-template name="generate_stereotype"/>
 
-                <item>@dataclass(repr=False, eq=False)</item>
+        <item>@dataclass(repr=False, eq=False)</item>
 
-                <xsl:variable name="class_name" select="local:sanitize_name(@name, @name)"/>
-                <item>class <xsl:value-of select="$class_name"/>(<xsl:value-of select="a:SuperType/@name"/>):</item>
+        <xsl:variable name="class_name" select="local:sanitize_name(@name, @name)"/>
+        <item>class <xsl:value-of select="$class_name"/>(<xsl:value-of select="string-join(a:SuperType/@name, ', ')"/>):</item>
 
-                <xsl:call-template name="generate_class_docstring"/>
+        <xsl:call-template name="generate_class_docstring"/>
 
-                <!-- Process attributes -->
-                <xsl:apply-templates select="a:Simple" mode="simple_attribute"/>
-                <xsl:apply-templates select="a:Domain | a:Enumerated" mode="attribute"/>
-                <!-- Process inverse references first (they come from other classes).
-                     When a profile selects both ends of an association, the same field is
-                     also emitted below as this class's own reference (serialize=True).
-                     Python keeps the last definition, so the own reference must come last. -->
-                <xsl:apply-templates select="key('inverse_references', @name)" mode="inverse_association"/>
-                <xsl:apply-templates select="a:Instance | a:Reference | a:Compound" mode="association"/>
+        <!-- Process attributes -->
+        <xsl:apply-templates select="a:Simple" mode="simple_attribute"/>
+        <xsl:apply-templates select="a:Domain | a:Enumerated" mode="attribute"/>
+        <!-- Process inverse references first (they come from other classes).
+             When a profile selects both ends of an association, the same field is
+             also emitted below as this class's own reference (serialize=True).
+             Python keeps the last definition, so the own reference must come last. -->
+        <xsl:apply-templates select="key('inverse_references', @name)" mode="inverse_association"/>
+        <xsl:apply-templates select="a:Instance | a:Reference | a:Compound" mode="association"/>
 
-                <!-- Add class metadata -->
-                <xsl:call-template name="generate-class-metadata"/>
+        <!-- Add class metadata -->
+        <xsl:call-template name="generate-class-metadata"/>
 
-                <!-- Process child classes -->
-                <xsl:apply-templates select="key('classes_by_super', @name)" mode="lower"/>
-            </xsl:for-each>
-        </xsl:if>
+        <!-- Process child classes -->
+        <xsl:apply-templates select="key('classes_by_super', @name)" mode="lower"/>
     </xsl:template>
 
     <!-- Generate stereotype decorator -->
@@ -319,7 +325,11 @@ under Contract DE-AC05-76RL01830
     <!-- Template for Simple attributes with primitive datatypes -->
     <xsl:template match="a:Simple" mode="simple_attribute">
         <xsl:if test="(@maxOccurs castable as xs:integer and xs:integer(@maxOccurs) le 1) or @maxOccurs = '1' or @maxOccurs = '0'">
-            <xsl:variable name="python_type" select="local:get_python_type(@xstype)"/>
+            <!-- Identity.identifier keeps the UUID type of the core field it redefines, which
+                 the core Identity.__post_init__ relies on -->
+            <xsl:variable name="python_type" select="
+                if (@baseProperty = concat($cim_namespace, 'Identity.identifier')) then 'UUID'
+                else local:get_python_type(@xstype)"/>
             <xsl:variable name="field_name" select="local:sanitize_name(@name, (@xstype, 'unknown')[1])"/>
 
             <list begin="" indent="    " end="">

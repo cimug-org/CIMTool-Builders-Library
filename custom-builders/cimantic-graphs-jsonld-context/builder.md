@@ -8,13 +8,13 @@ The **[cimantic-graphs-jsonld-context.xsl](cimantic-graphs-jsonld-context.xsl)**
 
 The context holds:
 
-- the prefix of every namespace the profile uses (`cim` for the profile's ontology; the same prefixes as the `NAMESPACES` of the cimantic-graphs classes), then the prefixes of the dataset header (`dcat`, `dct`, `md`, `owl`, `xsd`);
-- the `dcat:Dataset` header terms of IEC 61970-552 ed3 (`dct:conformsTo`, `dct:issued`, `dcat:startDate`, ...);
-- one term per profile property that is not a plain string: associations, their inverse ends and enumerations are `{"@type": "@id"}`; attributes and CIM datatypes (the `CIMUnit` values of CIMantic Graphs) take the XSD type of their values (`xsd:float`, `xsd:decimal` for `Money`, `xsd:integer`, `xsd:boolean`, `xsd:dateTime`, `xsd:date`, `xsd:duration`, `xsd:gMonthDay`, ...). The properties are those cimantic-graphs.xsl generates fields for, so multi-valued attributes and the `Identity` class are left out.
+- the prefix of every namespace the profile uses (`cim` for the profile's ontology; the same prefixes as the `NAMESPACES` of the cimantic-graphs classes), then the prefixes of the dataset header (`dcat`, `dct`, `md`, `owl`, `prov`, `xsd`);
+- the `dcat:Dataset` header terms of IEC 61970-552 ed3 (`dct:conformsTo`, `dct:issued`, `dcat:startDate`, ...), with the ENTSO-E metadata's `prov:generatedAtTime`, `prov:invalidatedAtTime` and `prov:atLocation`;
+- one term per profile property that is not a plain string: associations and enumerations are `{"@type": "@id"}`; attributes and CIM datatypes (the `CIMUnit` values of CIMantic Graphs) take the XSD type of their values (`xsd:float`, `xsd:decimal` for `Money`, `xsd:integer`, `xsd:boolean`, `xsd:dateTime`, `xsd:date`, `xsd:duration`, `xsd:gMonthDay`, ...), except that a URI value of a dataset header vocabulary property (`dcat`, `dct`, `adms`, `prov`, `eumd`) links to a resource and is `{"@type": "@id"}` (`dct:conformsTo` is `@id`, `md:Model.profile` is `xsd:anyURI`). The properties are those cimantic-graphs.xsl generates fields for, so multi-valued attributes and the `Identity` class are left out. Only the association ends the profile declares get a term: the inverse ends that CIMTool adds do not.
 
 The terms and their types follow the [Inst4CIM-KG](https://github.com/Sveino/Inst4CIM-KG) CGMES context (`rdf-improved/cim-context-old.jsonld`): on the CGMES 3.0 profiles, every term the two contexts share has the same `@type`. Unlike Inst4CIM, which keeps the rest of the property metadata in RDFS vocabularies (`rdfs-improved/CGMES/ttl`), everything here is JSON.
 
-Terms are named as CIMantic Graphs writes the properties: the property's namespace prefix, then the class that declares the field and the field name (`cim:ACLineSegment.r`). W3C properties are named by bare name (`dct:temporal`). This is the property IRI except where the UML role name is not a Python name (the role `Usage Point` becomes the field `UsagePoint`) or a profile moves a property onto a subclass of the class that defines it.
+Terms are named as CIMantic Graphs writes the properties: the property's namespace prefix, then the class that declares the field and the field name (`cim:ACLineSegment.r`). Properties of the dataset header vocabularies, W3C (`dcat`, `dct`, `adms`, `prov`) and the ENTSO-E 552 metadata (`eumd`), are named by bare name (`dct:temporal`, `eumd:processType`), as CIMantic Graphs writes them; `md:` properties keep the class (`md:Model.created`). This is the property IRI except where the UML role name is not a Python name (the role `Usage Point` becomes the field `UsagePoint`) or a profile moves a property onto a subclass of the class that defines it.
 
 The context carries no units: JSON-LD 1.1 rejects unknown keys in term definitions, so units belong in a separate `qudt:hasUnit` vocabulary.
 
@@ -31,6 +31,7 @@ Below is part of the context generated for the CGMES 3.0 Topology profile:
     "dct": "http://purl.org/dc/terms/",
     "md": "http://iec.ch/TC57/61970-552/ModelDescription/1#",
     "owl": "http://www.w3.org/2002/07/owl#",
+    "prov": "http://www.w3.org/ns/prov#",
     "xsd": "http://www.w3.org/2001/XMLSchema#",
     "dct:conformsTo": {
       "@type": "@id"
@@ -38,10 +39,10 @@ Below is part of the context generated for the CGMES 3.0 Topology profile:
     "dct:issued": {
       "@type": "xsd:dateTime"
     },
-    "cim:BaseVoltage.TopologicalNode": {
+    "cim:ConnectivityNode.TopologicalNode": {
       "@type": "@id"
     },
-    "cim:ConnectivityNode.TopologicalNode": {
+    "cim:Terminal.TopologicalNode": {
       "@type": "@id"
     },
     "cim:TopologicalNode.BaseVoltage": {

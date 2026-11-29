@@ -23,21 +23,25 @@ cimantic-graphs.xsl builder (one context per profile, like the cim-profiles cont
 
 The context holds:
 - the prefix of every namespace the profile uses ('cim' for the profile's ontology), then the
-  prefixes of the dataset header (dcat, dct, md, owl, xsd);
+  prefixes of the dataset header (dcat, dct, md, owl, prov, xsd);
 - the dcat:Dataset header terms of IEC 61970-552 ed3 ($header_terms);
 - one term per profile property that is not a plain string:
-    associations, inverse associations and enumerations   {"@type": "@id"}
+    associations and enumerations                         {"@type": "@id"}
     attributes and CIM datatypes (a:Domain, CIMUnit values), by the XSD type of their
     values, as the Inst4CIM CGMES context types them      {"@type": "xsd:float"}, "xsd:decimal",
                                                            "xsd:integer", "xsd:boolean", "xsd:dateTime", ...
+    a URI value of a header vocabulary property (dct:conformsTo, dcat:hasVersion)  {"@type": "@id"}
   The properties are those cimantic-graphs.xsl generates fields for: multi-valued attributes are
-  left out, as is everything of the 'Identity' class.
+  left out, as is everything of the 'Identity' class. Only the association ends the profile
+  declares get a term, not the inverse ends CIMTool adds (a:InverseInstance, a:InverseReference).
 
 Terms are named as CIMantic Graphs writes the properties: the namespace prefix of the property,
-then the class that declares the field and the field name ('cim:ACLineSegment.r'); W3C
-properties by bare name ('dct:temporal'). This is the property IRI, except where the UML role
-name is not a Python name ('Usage Point' -> 'UsagePoint', IRI 'Register.Usage_Point') or a
-profile moves a property onto a subclass of the class that defines it.
+then the class that declares the field and the field name ('cim:ACLineSegment.r'); properties
+of the dataset header vocabularies (dcat, dct, adms, prov, eumd) by bare name ('dct:temporal',
+'eumd:processType'), while md: stays Class.property ('md:Model.created'). This is the
+property IRI, except where the UML role name is not a Python name ('Usage Point' ->
+'UsagePoint', IRI 'Register.Usage_Point') or a profile moves a property onto a subclass of the
+class that defines it.
 
 Units are not part of a context (JSON-LD 1.1 rejects unknown keys in term definitions); they
 belong in a separate qudt:hasUnit vocabulary.
@@ -73,7 +77,15 @@ property typed two ways, and on a dcat/dct property whose type contradicts its h
                 'http://epri.com/gmdm/2025#': 'gmdm',
                 'http://purl.org/dc/elements/1.1/': 'dc',
                 'http://www.w3.org/ns/dcat#': 'dcat',
-                'http://purl.org/dc/terms/': 'dcterms'
+                'http://purl.org/dc/terms/': 'dcterms',
+                'http://www.w3.org/ns/prov#': 'prov',
+                'https://cim4.eu/ns/Metadata-European#': 'eumd',
+                'http://iec.ch/TC57/61970-552/DifferenceModel/1#': 'dm',
+                'http://iec.ch/TC57/61970-552/ModelDescription/1#': 'md',
+                'http://www.w3.org/ns/adms#': 'adms',
+                'http://iec.ch/TC57/ns/CIM/prof-cim#': 'profcim',
+                'http://www.w3.org/ns/dx/prof/#': 'prof',
+                'http://www.w3.org/2002/07/owl#': 'owl'
             }), map {'duplicates': 'use-first'})"/>
 
     <!-- Namespaces of every class and property in this profile, the ontology first -->
@@ -87,6 +99,7 @@ property typed two ways, and on a dcat/dct property whose type contradicts its h
         <fn:string key="dct">http://purl.org/dc/terms/</fn:string>
         <fn:string key="md">http://iec.ch/TC57/61970-552/ModelDescription/1#</fn:string>
         <fn:string key="owl">http://www.w3.org/2002/07/owl#</fn:string>
+        <fn:string key="prov">http://www.w3.org/ns/prov#</fn:string>
         <fn:string key="xsd">http://www.w3.org/2001/XMLSchema#</fn:string>
     </xsl:variable>
 
@@ -102,12 +115,20 @@ property typed two ways, and on a dcat/dct property whose type contradicts its h
         <xsl:sequence select="local:term('dcat:isVersionOf', '@id')"/>            <!-- md:Model.modelingAuthoritySet -->
         <xsl:sequence select="local:term('dcat:startDate', 'xsd:dateTimeStamp')"/> <!-- md:Model.scenarioTime -->
         <xsl:sequence select="local:term('dcat:endDate', 'xsd:dateTimeStamp')"/>
+        <xsl:sequence select="local:term('prov:atLocation', '@id')"/>
+        <xsl:sequence select="local:term('prov:generatedAtTime', 'xsd:dateTime')"/>
+        <xsl:sequence select="local:term('prov:invalidatedAtTime', 'xsd:dateTime')"/>
     </xsl:variable>
 
-    <!-- W3C vocabulary properties are terms by bare name (dct:temporal), not Class.property -->
-    <xsl:variable name="w3c_prefixes" as="map(xs:string, xs:string)" select="map {
+    <!-- Properties of the dataset header vocabularies (W3C and the ENTSO-E 552 metadata) are
+         terms by bare name (dct:temporal, eumd:processType), not Class.property; md: stays
+         Class.property. CIMantic Graphs writes the same list (BARE_TERM_PREFIXES). -->
+    <xsl:variable name="bare_term_prefixes" as="map(xs:string, xs:string)" select="map {
             'http://www.w3.org/ns/dcat#': 'dcat',
-            'http://purl.org/dc/terms/': 'dct'}"/>
+            'http://purl.org/dc/terms/': 'dct',
+            'http://www.w3.org/ns/adms#': 'adms',
+            'http://www.w3.org/ns/prov#': 'prov',
+            'https://cim4.eu/ns/Metadata-European#': 'eumd'}"/>
 
     <xsl:template match="a:Catalog">
         <xsl:for-each select="$used_namespaces[not(map:contains($prefixes, .))]">
@@ -140,8 +161,7 @@ property typed two ways, and on a dcat/dct property whose type contradicts its h
         <xsl:variable name="classes" select="(a:Root | a:ComplexType | a:CompoundType)[@name ne 'Identity']"/>
         <xsl:variable name="properties" as="element()*" select="
                 $classes/(a:Simple | a:Domain | a:Enumerated)[local:single_valued(.)],
-                $classes/(a:Instance | a:Reference | a:Compound),
-                //(a:InverseReference | a:InverseInstance)[local:local_name(@basePropertyClass) = $classes/@name]"/>
+                $classes/(a:Instance | a:Reference | a:Compound)"/>
 
         <xsl:for-each-group select="$properties" group-by="local:term_name(.)">
             <xsl:sort select="substring-after(current-grouping-key(), ':')"/>
@@ -201,19 +221,18 @@ property typed two ways, and on a dcat/dct property whose type contradicts its h
     </xsl:function>
 
     <!-- The term of a property, as CIMantic Graphs names it: 'cim:ACLineSegment.r' (the class
-         whose dataclass declares the field, and the field name), or 'dct:temporal' for a W3C
-         property. An inverse end is a field of the class at its basePropertyClass. -->
+         whose dataclass declares the field, and the field name), or 'dct:temporal' for a
+         header vocabulary property -->
     <xsl:function name="local:term_name" as="xs:string">
         <xsl:param name="property" as="element()"/>
         <xsl:variable name="namespace" select="local:namespace($property/@baseProperty)"/>
         <xsl:variable name="field" select="local:sanitize_name($property/@name, ($property/@type, $property/@xstype, 'unknown')[1])"/>
         <xsl:choose>
-            <xsl:when test="map:contains($w3c_prefixes, $namespace)">
-                <xsl:sequence select="concat($w3c_prefixes($namespace), ':', $field)"/>
+            <xsl:when test="map:contains($bare_term_prefixes, $namespace)">
+                <xsl:sequence select="concat($bare_term_prefixes($namespace), ':', $field)"/>
             </xsl:when>
             <xsl:otherwise>
-                <xsl:variable name="class" select="if ($property[self::a:InverseReference or self::a:InverseInstance])
-                        then local:local_name($property/@basePropertyClass) else $property/../@name"/>
+                <xsl:variable name="class" select="$property/../@name"/>
                 <xsl:sequence select="concat($prefixes($namespace), ':', local:sanitize_name($class, $class), '.', $field)"/>
             </xsl:otherwise>
         </xsl:choose>
@@ -240,11 +259,15 @@ property typed two ways, and on a dcat/dct property whose type contradicts its h
     <xsl:function name="local:datatype" as="xs:string?">
         <xsl:param name="property" as="element()"/>
         <xsl:choose>
+            <!-- A URI of a header vocabulary property links to a resource, as in the header
+                 terms and Inst4CIM (dct:conformsTo is @id, md:Model.profile xsd:anyURI) -->
+            <xsl:when test="$property[self::a:Simple or self::a:Domain]/@xstype = 'anyURI'
+                    and map:contains($bare_term_prefixes, local:namespace($property/@baseProperty))">@id</xsl:when>
             <!-- Attributes and CIM datatypes (CIMUnit values) by their XSD type -->
             <xsl:when test="$property[self::a:Simple or self::a:Domain]">
                 <xsl:sequence select="local:xsd_datatype($property)"/>
             </xsl:when>
-            <!-- Associations, their inverses, compounds and enumerations -->
+            <!-- Associations, compounds and enumerations -->
             <xsl:otherwise>@id</xsl:otherwise>
         </xsl:choose>
     </xsl:function>

@@ -33,6 +33,7 @@ under Contract DE-AC05-76RL01830
 
     <!-- Template for __init__.py file -->
     <xsl:template match="a:Catalog">
+        <xsl:variable name="core_identity" select="not((a:Root | a:ComplexType)[@name = 'Identity'])"/>
         <document>
             <!-- Header text with library imports -->
             <list begin="'''" indent="    " end="'''">
@@ -43,9 +44,12 @@ under Contract DE-AC05-76RL01830
             </list>
             <!-- Import objects using profile name -->
             <item> from cimgraph.data_profile.<xsl:value-of select="$envelope" />.<xsl:value-of select="$envelope" /> import ( </item>
-            <list begin="" indent="    " end="">
-                <item>Identity,</item>
-            </list>
+            <!-- The core Identity, unless the profile has its own (CIM18), listed below -->
+            <xsl:if test="$core_identity">
+                <list begin="" indent="    " end="">
+                    <item>Identity,</item>
+                </list>
+            </xsl:if>
             <!-- List all CIM classes to be imported, in alphabetical order -->
             <xsl:for-each select="a:Root|a:ComplexType|a:EnumeratedType|a:CompoundType|a:SimpleType">
                 <xsl:sort select="name" data-type="text" order="ascending"/>
@@ -66,9 +70,11 @@ under Contract DE-AC05-76RL01830
             
             <!-- List all CIM classes to be imported, in alphabetical order -->
             <item> __all__ = [ </item>
-            <list begin="" indent="    " end="">
-                <item>'Identity',</item>
-            </list>
+            <xsl:if test="$core_identity">
+                <list begin="" indent="    " end="">
+                    <item>'Identity',</item>
+                </list>
+            </xsl:if>
             <xsl:for-each select="a:Root|a:ComplexType|a:EnumeratedType|a:CompoundType|a:SimpleType">
                 <xsl:sort select="name" data-type="text" order="ascending"/>
                 
